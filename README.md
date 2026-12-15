@@ -40,7 +40,13 @@ Les modules d'attaque et le générateur de rapports sont développés séparém
 - Python 3.10 ou plus récent recommandé.
 - `tkinter` disponible dans l'installation de Python.
 
-Aucune dépendance externe n'est actuellement nécessaire pour lancer l'interface. Sur certaines distributions Linux, `tkinter` doit être installé séparément (par exemple le paquet `python3-tk`).
+L'interface seule ne nécessite que `tkinter`. En revanche, l'application cible de démonstration (`target_app/`) et les modules d'attaque requièrent des dépendances externes installées via :
+
+```bash
+pip install -r requirements.txt
+```
+
+Sur certaines distributions Linux, `tkinter` doit être installé séparément (par exemple le paquet `python3-tk`).
 
 ## Lancer l'application
 
@@ -82,6 +88,68 @@ Sous Windows, utilisez `py main.py` si la commande `python` n'est pas configuré
 4. Cliquez sur **Lancer**. Le bouton **Stop** demande au module d'interrompre son travail via un `threading.Event`; le module doit vérifier cet événement pour s'arrêter proprement.
 5. Consultez les logs et les résultats affichés, puis cliquez sur **Exporter le rapport** pour sauvegarder les résultats.
 
+## Application cible de démonstration (`target_app/`)
+
+Pour tester l'outil sans attaquer un système tiers, le dépôt fournit une
+application web **volontairement vulnérable** servant de cible locale. Elle
+expose une route vulnérable par type d'attaque (login, recherche SQLi/XSS,
+profil IDOR, echo buffer overflow / format string, XXE, pages restreintes).
+
+> ⚠️ Cette application contient des failles **intentionnelles**. Elle ne doit
+> jamais être exposée sur un réseau public : usage strictement local et pédagogique.
+
+Lancer la cible (dans un terminal séparé de l'interface) :
+
+```bash
+python target_app/app.py          # http://127.0.0.1:5000
+```
+
+### Interrupteur de sécurité (`ENABLE_SECURITY`)
+
+Une variable pilote l'activation des contre-mesures du cours (requêtes
+paramétrées, `html.escape()`, limitation de taille, verrouillage de compte,
+contrôle d'accès, rejet des entités XXE) :
+
+| Commande | Mode | Résultat attendu |
+|---|---|---|
+| `python target_app/app.py` | **Vulnérable** | l'outil détecte toutes les failles |
+| `ENABLE_SECURITY=1 python target_app/app.py` | **Sécurisé** | l'outil ne détecte plus rien |
+
+Sous Windows PowerShell, le mode sécurisé se lance avec :
+
+```powershell
+$env:ENABLE_SECURITY=1; python target_app/app.py
+```
+
+## Génération des rapports (`utils/reporter.py`)
+
+Le bouton **Exporter le rapport** de l'interface délègue à `utils.reporter` :
+
+- **JSON** (`export_json`) : sauvegarde brute horodatée des résultats.
+- **HTML** (`export_html`) : rapport d'audit lisible avec résumé statistique
+  (High / Medium / Low), preuve technique (payload) et **mesures préventives**
+  associées à chaque faille.
+
+Un test rapide hors interface génère un rapport d'exemple :
+
+```bash
+python utils/reporter.py      # crée rapport_audit.json et rapport_audit.html
+```
+
+## Scénario de démonstration (5–10 min)
+
+1. **Installation** : `pip install -r requirements.txt`.
+2. **Lancer la cible vulnérable** : `python target_app/app.py` (terminal 1).
+3. **Lancer l'interface** : `python main.py` (terminal 2), cible `http://127.0.0.1:5000`.
+4. **Authentification** : charger `wordlists/users.txt` et `wordlists/passwords.txt`,
+   lancer l'attaque par dictionnaire → identifiants `admin:admin123` trouvés.
+5. **Vulnérabilités Web** : lancer SQLi / XSS / IDOR sur `/search` et `/profile`.
+6. **Fuzzing** : lancer le fuzzing sur `/echo` → crash HTTP 500 (buffer overflow)
+   et fuite mémoire (format string).
+7. **Rapport** : cliquer **Exporter le rapport** → ouvrir le fichier HTML généré.
+8. **Preuve des contre-mesures** : arrêter la cible, la relancer en mode sécurisé
+   (`ENABLE_SECURITY=1`), relancer les mêmes attaques → **plus aucune faille détectée**.
+
 ## Structure actuelle
 
 ```text
@@ -90,6 +158,11 @@ ui/
   __init__.py
   app_window.py         Interface graphique et orchestration des modules
 modules/                Modules d'attaque (fournis par les membres de l'équipe)
-utils/                  Utilitaires, dont le reporter (fourni par l'équipe)
+utils/
+  __init__.py
+  reporter.py           Génération des rapports JSON / HTML (membre 5)
+target_app/
+  app.py                Application web cible volontairement vulnérable (membre 5)
+requirements.txt        Dépendances du projet
 docs/                   Fiches de mission de l'équipe
 ```

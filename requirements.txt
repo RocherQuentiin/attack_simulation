@@ -1,0 +1,21 @@
+# ============================================================
+#  Dependances du projet - Application Automatic Attacks
+#  Simulation Tool
+# ============================================================
+# Installation : pip install -r requirements.txt
+#
+# Les modules sqlite3, json, datetime, html, threading, socket,
+# itertools et urllib sont inclus dans la bibliotheque standard
+# de Python (aucune installation necessaire).
+
+# --- Membre 5 : application cible Flask ---
+Flask==3.0.3
+
+# --- Membres 2, 3, 4 : requetes HTTP vers la cible ---
+requests==2.32.3
+
+# --- Membre 2 : parsing HTML / extraction jeton CSRF (optionnel) ---
+beautifulsoup4==4.12.3
+
+# --- Membre 1 : interface graphique moderne (optionnel, sinon tkinter natif) ---
+customtkinter==5.2.2
