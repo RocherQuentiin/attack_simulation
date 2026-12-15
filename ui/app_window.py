@@ -6,7 +6,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable, Iterable, Optional
-
+from modules import AuthAttacker
 
 class AttackSimulationApp(tk.Tk):
     MODULE_NAMES = {
@@ -204,6 +204,9 @@ class AttackSimulationApp(tk.Tk):
             name=f"attack-{module_label}",
             daemon=True,
         )
+        if self.worker_thread.name == "attack-Authentification":
+            app = AuthAttacker()
+            app.run()
         self.worker_thread.start()
 
     def _module_arguments(self, tab_index: int, target: str) -> dict:
