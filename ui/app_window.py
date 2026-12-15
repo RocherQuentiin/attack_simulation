@@ -5,7 +5,6 @@ from tkinter import messagebox, ttk
 
 from ui.campaign import discover_target, run_campaign, validate_local_target
 from ui.reporting import write_reports
-from modules.auth_attacker import AuthAttacker
 
 class AttackSimulationApp(tk.Tk):
     def __init__(self) -> None:
@@ -194,9 +193,6 @@ class AttackSimulationApp(tk.Tk):
             daemon=True,
             name="audit-campaign",
         )
-        if self.worker_thread.name == "attack-Authentification":
-            app = AuthAttacker(self, target, self.users_file_var.get().strip(), self.passwords_file_var.get().strip())
-            app.run()
         self.worker_thread.start()
 
     def _campaign_worker(self, target: str, known_discovery) -> None:
