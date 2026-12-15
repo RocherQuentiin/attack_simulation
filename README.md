@@ -136,6 +136,26 @@ Un test rapide hors interface génère un rapport d'exemple :
 python utils/reporter.py      # crée rapport_audit.json et rapport_audit.html
 ```
 
+## Reconnaissance et attaques (Membre 5)
+
+- `utils/crawler.py` : classe `WebCrawler` qui cartographie la cible (pages,
+  formulaires, paramètres) avant les attaques, pour toute l'équipe.
+- `modules/lowlevel_exception_attacker.py` : les 2 attaques bas niveau codées en
+  Python natif (Buffer Overflow / Format String, puis A10 Exceptional Conditions
+  / Resource Exhaustion).
+
+### Tester la partie Membre 5
+
+Dans un terminal, lancer la cible, puis dans un autre :
+
+```bash
+python target_app/app.py      # terminal 1 (cible)
+python test_membre5.py        # terminal 2 : crawl + attaques + rapport_demo.html
+```
+
+Les composants se lancent aussi séparément : `python utils/crawler.py` affiche la
+cartographie JSON de la cible.
+
 ## Scénario de démonstration (5–10 min)
 
 1. **Installation** : `pip install -r requirements.txt`.
@@ -157,12 +177,17 @@ main.py                 Point d'entrée
 ui/
   __init__.py
   app_window.py         Interface graphique et orchestration des modules
-modules/                Modules d'attaque (fournis par les membres de l'équipe)
+modules/
+  __init__.py
+  lowlevel_exception_attacker.py  2 attaques bas niveau (membre 5)
+  ...                   Autres modules d'attaque (membres 2, 3, 4)
 utils/
   __init__.py
+  crawler.py            Crawler de reconnaissance (membre 5)
   reporter.py           Génération des rapports JSON / HTML (membre 5)
 target_app/
   app.py                Application web cible volontairement vulnérable (membre 5)
+test_membre5.py         Test manuel de la partie membre 5
 requirements.txt        Dépendances du projet
 docs/                   Fiches de mission de l'équipe
 ```
