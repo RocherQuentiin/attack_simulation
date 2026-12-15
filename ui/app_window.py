@@ -6,7 +6,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable, Iterable, Optional
-from modules import AuthAttacker
+from authModules.auth_attacker import AuthAttacker
 
 class AttackSimulationApp(tk.Tk):
     MODULE_NAMES = {
@@ -205,7 +205,7 @@ class AttackSimulationApp(tk.Tk):
             daemon=True,
         )
         if self.worker_thread.name == "attack-Authentification":
-            app = AuthAttacker()
+            app = AuthAttacker(self, target, self.users_file_var.get().strip(), self.passwords_file_var.get().strip())
             app.run()
         self.worker_thread.start()
 

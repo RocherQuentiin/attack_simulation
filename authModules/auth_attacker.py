@@ -1,8 +1,7 @@
-import tkinter as tk
 
-class AuthAttacker(tk.Tk):
+
+class AuthAttacker():
     def __init__(self, target: str, username: str, password: str):
-        super().__init__()
         self.target = target
         self.username = username
         self.password = password
