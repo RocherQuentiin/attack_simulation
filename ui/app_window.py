@@ -63,6 +63,9 @@ class AttackSimulationApp(tk.Tk):
         results_tab = ttk.Frame(self.notebook, padding=6)
         self.notebook.add(map_tab, text="Cartographie")
         self.notebook.add(results_tab, text="Résultats")
+        self.fuzz_tab = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(self.fuzz_tab, text="Fuzzing (simulation)")
+        self._build_fuzz_tab()
 
         map_columns = ("kind", "location", "details")
         self.map_tree = ttk.Treeview(map_tab, columns=map_columns, show="headings")
@@ -136,6 +139,69 @@ class AttackSimulationApp(tk.Tk):
 
     def _target(self):
         return validate_local_target(self.target_var.get())
+
+    def _build_fuzz_tab(self) -> None:
+        ttk.Label(self.fuzz_tab, text="Simulation locale uniquement\nLa cible saisie est ignorée.").pack(
+            anchor=tk.W, pady=(0, 12)
+        )
+        self.fuzz_mode_var = tk.StringVar(value="http")
+        ttk.Radiobutton(
+            self.fuzz_tab, text="HTTP simulé (GET, POST, en-tête)", variable=self.fuzz_mode_var, value="http"
+        ).pack(anchor=tk.W)
+        ttk.Radiobutton(
+            self.fuzz_tab, text="TCP simulé (flux local)", variable=self.fuzz_mode_var, value="tcp"
+        ).pack(anchor=tk.W)
+        self.fuzz_secure_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            self.fuzz_tab, text="Activer les protections du modèle", variable=self.fuzz_secure_var
+        ).pack(anchor=tk.W, pady=12)
+        self.fuzz_button = ttk.Button(
+            self.fuzz_tab, text="Lancer la simulation", command=self.start_simulation
+        )
+        self.fuzz_button.pack(anchor=tk.W)
+
+    def start_simulation(self):
+        if self._busy():
+            return
+        self.stop_event.clear()
+        self._set_busy(True)
+        self.progress.configure(value=0)
+        self.report_label.configure(text="")
+        self.worker_thread = threading.Thread(
+            target=self._simulation_worker,
+            args=(self.fuzz_mode_var.get(), self.fuzz_secure_var.get()),
+            daemon=True,
+        )
+        self.worker_thread.start()
+
+    def _simulation_worker(self, mode, secure):
+        from modules import fuzzer
+
+        try:
+            rows = fuzzer.run(
+                mode=mode, secure=secure, stop_event=self.stop_event,
+                log_callback=lambda msg: self.ui_queue.put(("log", msg)),
+                progress_callback=lambda val: self.ui_queue.put(("progress", val)),
+            )
+        except Exception as exc:
+            self.ui_queue.put(("error", f"Simulation : {exc}"))
+            self.ui_queue.put(("idle", None))
+            return
+        findings = [
+            {
+                "author": row["module"],
+                "attack_name": row["vulnerability"],
+                "owasp_category": "N/A",
+                "target": row["target"],
+                "status": "SIMULATION",
+                "severity": row["severity"],
+                "payload": "",
+                "proof": row["detail"],
+                "remediation": "",
+            }
+            for row in rows
+        ]
+        self._finish_run({"simulation": True, "mode": mode, "secure": secure}, findings)
 
     def start_discovery(self) -> None:
         if self._busy():
@@ -234,6 +300,9 @@ class AttackSimulationApp(tk.Tk):
                 }
             )
 
+        self._finish_run(discovery, findings)
+
+    def _finish_run(self, discovery, findings):
         try:
             html_path, json_path = write_reports(
                 discovery,
@@ -257,6 +326,7 @@ class AttackSimulationApp(tk.Tk):
         state = tk.DISABLED if busy else tk.NORMAL
         self.discover_button.configure(state=state)
         self.campaign_button.configure(state=state)
+        self.fuzz_button.configure(state=state)
         self.stop_button.configure(state=tk.NORMAL if busy else tk.DISABLED)
 
     def _drain_ui_queue(self) -> None:
@@ -278,11 +348,13 @@ class AttackSimulationApp(tk.Tk):
                     )
                 elif event_type == "complete":
                     self._show_results(payload)
-                    self.progress.configure(value=100)
+                    if not self.stop_event.is_set():
+                        self.progress.configure(value=100)
                     self._set_busy(False)
                     self.log(f"Campagne terminée : {len(payload)} résultat(s).")
                 elif event_type == "idle":
-                    self.progress.configure(value=100)
+                    if not self.stop_event.is_set():
+                        self.progress.configure(value=100)
                     self._set_busy(False)
         except queue.Empty:
             pass
