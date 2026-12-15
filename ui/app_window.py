@@ -5,7 +5,7 @@ from tkinter import messagebox, ttk
 
 from ui.campaign import discover_target, run_campaign, validate_local_target
 from ui.reporting import write_reports
-from authModules.auth_attacker import AuthAttacker
+from modules.auth_attacker import AuthAttacker
 
 class AttackSimulationApp(tk.Tk):
     def __init__(self) -> None:
