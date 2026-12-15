@@ -426,5 +426,7 @@ FodyWeavers.xsd
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
 
-
+# Rapports generes par l'outil
 reports/
+rapport_demo.*
+rapport_audit.*
