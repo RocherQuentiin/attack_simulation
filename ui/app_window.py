@@ -69,7 +69,7 @@ class AttackSimulationApp(tk.Tk):
         self._build_web_tab()
         self._build_fuzz_tab()
 
-        results_frame = ttk.LabelFrame(right, text="Failles confirmees", padding=6)
+        results_frame = ttk.LabelFrame(right, text="Résultats", padding=6)
         results_frame.pack(fill=tk.BOTH, expand=True)
 
         columns = ("module", "vulnerability", "target", "severity", "detail")
@@ -156,17 +156,20 @@ class AttackSimulationApp(tk.Tk):
         ttk.Checkbutton(self.web_tab, text="IDOR", variable=self.idor_var).pack(anchor=tk.W)
 
     def _build_fuzz_tab(self) -> None:
-        ttk.Label(self.fuzz_tab, text="Port TCP (optionnel)").pack(anchor=tk.W)
-        self.port_var = tk.StringVar(value="")
-        ttk.Entry(self.fuzz_tab, textvariable=self.port_var).pack(fill=tk.X, pady=(2, 12))
-        ttk.Label(self.fuzz_tab, text="Mode").pack(anchor=tk.W)
+        ttk.Label(self.fuzz_tab, text="Simulation locale uniquement\nLa cible saisie est ignorée.").pack(
+            anchor=tk.W, pady=(0, 12)
+        )
         self.fuzz_mode_var = tk.StringVar(value="http")
         ttk.Radiobutton(
-            self.fuzz_tab, text="Fuzzing HTTP", variable=self.fuzz_mode_var, value="http"
+            self.fuzz_tab, text="HTTP simulé (GET, POST, en-tête)", variable=self.fuzz_mode_var, value="http"
         ).pack(anchor=tk.W)
         ttk.Radiobutton(
-            self.fuzz_tab, text="Fuzzing socket TCP", variable=self.fuzz_mode_var, value="tcp"
+            self.fuzz_tab, text="TCP simulé (flux local)", variable=self.fuzz_mode_var, value="tcp"
         ).pack(anchor=tk.W)
+        self.fuzz_secure_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            self.fuzz_tab, text="Activer les protections du modèle", variable=self.fuzz_secure_var
+        ).pack(anchor=tk.W, pady=12)
 
     def _choose_file(self, variable: tk.StringVar) -> None:
         filename = filedialog.askopenfilename(
@@ -185,7 +188,7 @@ class AttackSimulationApp(tk.Tk):
             return
 
         target = self.target_var.get().strip()
-        if not target:
+        if not target and self._selected_tab_index() != 2:
             messagebox.showerror("Cible invalide", "Veuillez saisir une URL ou une adresse IP.")
             return
 
@@ -225,13 +228,9 @@ class AttackSimulationApp(tk.Tk):
                 "xss": self.xss_var.get(),
                 "idor": self.idor_var.get(),
             }
-        port_text = self.port_var.get().strip()
-        port = int(port_text) if port_text.isdigit() else None
         return {
-            "target": target,
-            "host": target.replace("http://", "").replace("https://", "").split("/")[0].split(":")[0],
-            "port": port,
             "mode": self.fuzz_mode_var.get(),
+            "secure": self.fuzz_secure_var.get(),
         }
 
     @staticmethod
@@ -344,10 +343,11 @@ class AttackSimulationApp(tk.Tk):
             )
             self.results_tree.insert("", tk.END, values=values)
         if findings:
-            self.log(f"[RESULT] {len(findings)} faille(s) ajoutee(s)")
+            self.log(f"[RESULT] {len(findings)} résultat(s) ajouté(s)")
         else:
-            self.log("[RESULT] Aucune faille retournee par le module")
-        self.progress.configure(value=100)
+            self.log("[RESULT] Aucun résultat retourné par le module")
+        if not self.stop_event.is_set():
+            self.progress.configure(value=100)
         self.run_button.configure(state=tk.NORMAL)
         self.stop_button.configure(state=tk.DISABLED)
 
