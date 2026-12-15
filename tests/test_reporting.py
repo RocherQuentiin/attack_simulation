@@ -8,6 +8,34 @@ from ui.reporting import write_reports
 
 
 class ReportingTests(unittest.TestCase):
+    def test_project_reporter_renders_more_than_ten_findings(self):
+        findings = [
+            {
+                "author": "Membre 3",
+                "attack_name": f"Finding {index}",
+                "owasp_category": "A03",
+                "target": "http://127.0.0.1/",
+                "status": "VULNERABLE",
+                "severity": "MEDIUM",
+                "payload": f"payload-{index}",
+                "proof": f"proof-{index}",
+                "remediation": "Fix it",
+            }
+            for index in range(12)
+        ]
+
+        with tempfile.TemporaryDirectory() as output_dir:
+            html_path, json_path = write_reports(
+                {"base_url": "http://127.0.0.1/", "pages": [], "forms": [], "url_params": []},
+                findings,
+                output_dir,
+            )
+            data = json.loads(Path(json_path).read_text(encoding="utf-8"))
+            html_report = Path(html_path).read_text(encoding="utf-8")
+
+        self.assertEqual(data["total_findings"], 12)
+        self.assertEqual(html_report.count("<tr>"), 13)
+
     def test_fallback_reports_include_counts_and_escape_html(self):
         discovery = {"pages": ["/"], "forms": [], "url_params": ["/?id=1"], "cookies": []}
         findings = [

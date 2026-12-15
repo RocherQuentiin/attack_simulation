@@ -57,7 +57,7 @@ Chaque module doit fournir `run()` (ou `run_attack()`, `scan()` ou `test()`), ac
 }
 ```
 
-Un module doit rendre exactement deux résultats (un par attaque), y compris lorsqu'une attaque est protégée ou n'a pas pu être effectuée. Les modules qui échouent, ne sont pas disponibles ou ne respectent pas ce contrat sont signalés `FAILED`, sans être présentés comme des succès.
+Le nombre de résultats n'est pas limité : chaque résultat retourné par un module est conservé dans le rapport. Un module peut renvoyer plusieurs observations, notamment pour différents endpoints ou paramètres. Les modules qui échouent ou ne sont pas disponibles sont signalés `FAILED`, sans être présentés comme des succès.
 
 ### Rapport (membre 5)
 

@@ -103,65 +103,47 @@ class InjectionAttacker:
 
             self._progress(10 + ((idx + 1) / len(points)) * 80)
 
-        # Sépare les détections brutes en 2 catégories pour respecter le contrat exact (2 résultats)
-        sqli_hits = [r for r in self.results if "SQL Injection" in r["attack_name"]]
-        xss_hits = [r for r in self.results if "XSS" in r["attack_name"] or "Template" in r["attack_name"]]
-
-        # 1. Résultat consolidé SQL Injection
-        if sqli_hits:
-            sqli_result = {
-                "author": "Membre 3",
-                "attack_name": "SQL Injection (Error & Boolean-based)",
-                "owasp_category": "A03:2021 - Injection",
-                "target": sqli_hits[0]["target"],
-                "status": "VULNERABLE",
-                "severity": "HIGH",
-                "payload": " | ".join(dict.fromkeys(h["payload"] for h in sqli_hits)),
-                "proof": " ; ".join(
-                    dict.fromkeys(f"{h['attack_name']}: {h['proof']}" for h in sqli_hits)
-                ),
-                "remediation": "Utiliser des requetes preparees (parametrees) et desactiver l'affichage des erreurs SQL.",
-            }
-        else:
-            sqli_result = {
-                "author": "Membre 3",
-                "attack_name": "SQL Injection (Error & Boolean-based)",
-                "owasp_category": "A03:2021 - Injection",
-                "target": self.base_url,
-                "status": "FAILED" if self._stopped() else "PROTECTED",
-                "severity": "LOW",
-                "payload": "' OR '1'='1",
-                "proof": "Scan interrompu." if self._stopped() else "Aucune erreur SGBD ni alteration booleenne observee.",
-                "remediation": "Maintenir l'usage des requetes parametrees.",
-            }
-
-        # 2. Résultat consolidé XSS Réfléchi (+ CSP / SSTI)
-        if xss_hits:
-            xss_result = {
-                "author": "Membre 3",
-                "attack_name": "Reflected Cross-Site Scripting (XSS)",
-                "owasp_category": "A03:2021 - Injection",
-                "target": xss_hits[0]["target"],
-                "status": "VULNERABLE",
-                "severity": "HIGH" if any(h["severity"] == "HIGH" for h in xss_hits) else "MEDIUM",
-                "payload": " | ".join(dict.fromkeys(h["payload"] for h in xss_hits)),
-                "proof": " ; ".join(
-                    dict.fromkeys(f"{h['attack_name']}: {h['proof']}" for h in xss_hits)
-                ),
-                "remediation": "Echapper toutes les sorties utilisateur (html.escape) et appliquer une Content-Security-Policy.",
-            }
-        else:
-            xss_result = {
-                "author": "Membre 3",
-                "attack_name": "Reflected Cross-Site Scripting (XSS)",
-                "owasp_category": "A03:2021 - Injection",
-                "target": self.base_url,
-                "status": "FAILED" if self._stopped() else "PROTECTED",
-                "severity": "LOW",
-                "payload": "\"><img src=x onerror=alert(1)>",
-                "proof": "Scan interrompu." if self._stopped() else "Les caracteres speciaux HTML sont correctement filtres ou encodes.",
-                "remediation": "Maintenir l'encodage contextuel et la CSP.",
-            }
+        attack_categories = (
+            (
+                "SQL Injection",
+                "SQL Injection (Error & Boolean-based)",
+                "A03:2021 - Injection",
+                "' OR '1'='1",
+                "Aucune erreur SGBD ni altération booléenne observée.",
+                "Maintenir l'usage des requêtes paramétrées.",
+            ),
+            (
+                "Reflected XSS",
+                "Reflected Cross-Site Scripting (XSS)",
+                "A03:2021 - Injection",
+                "\"><img src=x onerror=alert(1)>",
+                "Les caractères spéciaux HTML sont correctement filtrés ou encodés.",
+                "Maintenir l'encodage contextuel et la CSP.",
+            ),
+        )
+        for marker, attack_name, category, payload, proof, remediation in attack_categories:
+            if not any(marker in result["attack_name"] for result in self.results):
+                self.results.append(
+                    {
+                        "author": "Membre 3",
+                        "attack_name": attack_name,
+                        "owasp_category": category,
+                        "target": self.base_url,
+                        "status": (
+                            "FAILED"
+                            if self._stopped() or not points
+                            else "PROTECTED"
+                        ),
+                        "severity": "LOW",
+                        "payload": payload,
+                        "proof": (
+                            "Scan interrompu ou aucun point d'injection découvert."
+                            if self._stopped() or not points
+                            else proof
+                        ),
+                        "remediation": remediation,
+                    }
+                )
 
         self._progress(100)
-        return [sqli_result, xss_result]
+        return self.results

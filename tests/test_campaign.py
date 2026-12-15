@@ -43,7 +43,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(result["pages"], ["http://127.0.0.1:5000"])
         self.assertEqual(result["cookies"], [])
 
-    def test_campaign_runs_module_and_normalizes_standard_results(self):
+    def test_campaign_accepts_any_number_of_module_results(self):
         module_name = "modules.test_module_for_campaign"
         module = types.ModuleType(module_name)
         module.run = lambda target, discovery: [
@@ -69,6 +69,28 @@ class CampaignTests(unittest.TestCase):
                 "proof": "safe",
                 "remediation": "keep fix",
             },
+            {
+                "author": "Membre 9",
+                "attack_name": "Test 3",
+                "owasp_category": "A00",
+                "target": target,
+                "status": "VULNERABLE",
+                "severity": "MEDIUM",
+                "payload": "second",
+                "proof": "another observation",
+                "remediation": "fix it",
+            },
+            {
+                "author": "Membre 9",
+                "attack_name": "Test 4",
+                "owasp_category": "A00",
+                "target": target,
+                "status": "PROTECTED",
+                "severity": "LOW",
+                "payload": "",
+                "proof": "safe too",
+                "remediation": "keep fix",
+            },
         ]
         progress = []
         logs = []
@@ -83,7 +105,7 @@ class CampaignTests(unittest.TestCase):
                 progress.append,
             )
 
-        self.assertEqual(len(findings), 2)
+        self.assertEqual(len(findings), 4)
         self.assertEqual(findings[0]["status"], "VULNERABLE")
         self.assertEqual(findings[0]["severity"], "HIGH")
         self.assertEqual(progress[-1], 100)
@@ -102,7 +124,7 @@ class CampaignTests(unittest.TestCase):
                 lambda value: None,
             )
 
-        self.assertEqual(len(findings), 2)
+        self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["status"], "FAILED")
         self.assertIn("non exécuté", findings[0]["proof"])
 
