@@ -1,3 +1,4 @@
+import importlib
 import html
 import json
 from collections import Counter
@@ -5,8 +6,39 @@ from datetime import datetime
 from pathlib import Path
 
 
-def write_reports(discovery: dict, findings: list[dict], output_dir: str = "reports") -> tuple[str, str]:
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+def write_reports(
+    discovery: dict,
+    findings: list[dict],
+    output_dir: str = "reports",
+    log_callback=None,
+) -> tuple[str, str]:
+    try:
+        reporter = importlib.import_module("utils.reporter")
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"utils", "utils.reporter"}:
+            raise
+        reporter = None
+
+    if reporter is not None:
+        generate_report = getattr(reporter, "generate_report", None)
+        if callable(generate_report):
+            paths = generate_report(discovery, findings, output_dir)
+            if not isinstance(paths, (tuple, list)) or len(paths) != 2:
+                raise TypeError(
+                    "utils.reporter.generate_report() doit retourner (html_path, json_path)."
+                )
+            return str(paths[0]), str(paths[1])
+        if log_callback:
+            log_callback(
+                "utils.reporter ne fournit pas encore generate_report(); "
+                "utilisation du générateur de secours de l'interface."
+            )
+    elif log_callback:
+        log_callback(
+            "utils.reporter indisponible; utilisation du générateur de secours de l'interface."
+        )
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
 
