@@ -5,9 +5,11 @@ import unittest
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from modules import fuzzer
 from ui.app_window import AttackSimulationApp
+from ui.reporting import write_reports
 
 
 class FuzzerTests(unittest.TestCase):
@@ -50,22 +52,18 @@ class FuzzerTests(unittest.TestCase):
 
     def test_gui_worker_and_reports(self):
         # Exercer la file de la GUI sans ouvrir de fenêtre.
-        app = SimpleNamespace(
-            stop_event=Event(), ui_queue=queue.Queue(),
-            _find_run_callable=AttackSimulationApp._find_run_callable,
-            _normalize_results=AttackSimulationApp._normalize_results,
-        )
-        AttackSimulationApp._run_module_thread(app, "modules.fuzzer", {"mode": "http", "secure": False})
-        while True:
-            kind, value = app.ui_queue.get_nowait()
-            if kind == "complete":
-                app.results = value
-                break
-        self.assertEqual(len(app.results), 10)
+        app = SimpleNamespace(stop_event=Event(), ui_queue=queue.Queue())
+        app._finish_run = lambda data, rows: AttackSimulationApp._finish_run(app, data, rows)
         with tempfile.TemporaryDirectory() as folder:
-            raw = Path(folder, "report.json")
-            page = Path(folder, "report.html")
-            AttackSimulationApp._export_json(app, str(raw))
-            AttackSimulationApp._export_html(app, str(page))
-            self.assertEqual(json.loads(raw.read_text(encoding="utf-8")), app.results)
-            self.assertIn("SIMULATION", page.read_text(encoding="utf-8"))
+            def export(data, rows, **kwargs):
+                return write_reports(data, rows, output_dir=folder, **kwargs)
+
+            with patch("ui.app_window.write_reports", side_effect=export):
+                AttackSimulationApp._simulation_worker(app, "http", False)
+            events = dict(app.ui_queue.queue)
+            rows = events["complete"]
+            self.assertEqual(len(rows), 10)
+            self.assertTrue(all(row["status"] == "SIMULATION" for row in rows))
+            page, raw = events["reports"]
+            self.assertEqual(json.loads(Path(raw).read_text(encoding="utf-8"))["findings"], rows)
+            self.assertIn("SIMULATION", Path(page).read_text(encoding="utf-8"))

@@ -1,159 +1,144 @@
-import importlib
-import inspect
-import json
 import queue
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
-from typing import Callable, Iterable, Optional
+from tkinter import messagebox, ttk
+
+from ui.campaign import discover_target, run_campaign, validate_local_target
+from ui.reporting import write_reports
 
 
 class AttackSimulationApp(tk.Tk):
-    MODULE_NAMES = {
-        0: ("Authentification", "modules.auth_attacker"),
-        1: ("OWASP Top 10", "modules.owasp_scanner"),
-        2: ("Fuzzing", "modules.fuzzer"),
-    }
-
     def __init__(self) -> None:
         super().__init__()
         self.title("Attack Simulation Tool")
-        self.geometry("1120x720")
-        self.minsize(900, 600)
+        self.geometry("1280x760")
+        self.minsize(1000, 620)
 
         self.stop_event = threading.Event()
-        self.worker_thread: Optional[threading.Thread] = None
-        self.ui_queue: queue.Queue = queue.Queue()
-        self.results: list[dict] = []
+        self.worker_thread = None
+        self.ui_queue = queue.Queue()
+        self.discovery = {"pages": [], "forms": [], "url_params": [], "cookies": []}
+        self.discovery_target = None
+        self.results = []
 
         self._build_ui()
-        self.after(100, self._drain_ui_queue)
+        self.after(75, self._drain_ui_queue)
 
     def _build_ui(self) -> None:
-        top = ttk.Frame(self, padding=10)
-        top.pack(fill=tk.X)
+        target_bar = ttk.Frame(self, padding=10)
+        target_bar.pack(fill=tk.X)
 
-        ttk.Label(top, text="Cible (URL ou IP)").pack(side=tk.LEFT)
+        ttk.Label(target_bar, text="Cible locale").pack(side=tk.LEFT)
         self.target_var = tk.StringVar(value="http://127.0.0.1:5000")
-        ttk.Entry(top, textvariable=self.target_var).pack(
+        ttk.Entry(target_bar, textvariable=self.target_var).pack(
             side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 12)
         )
-
-        self.run_button = ttk.Button(top, text="Lancer", command=self.start_selected_attack)
-        self.run_button.pack(side=tk.LEFT)
-        self.stop_button = ttk.Button(top, text="Stop", command=self.stop_attack, state=tk.DISABLED)
+        self.discover_button = ttk.Button(
+            target_bar, text="Découvrir", command=self.start_discovery
+        )
+        self.discover_button.pack(side=tk.LEFT)
+        self.campaign_button = ttk.Button(
+            target_bar, text="Lancer la campagne", command=self.start_campaign
+        )
+        self.campaign_button.pack(side=tk.LEFT, padx=(8, 0))
+        self.stop_button = ttk.Button(
+            target_bar, text="Stop", command=self.stop_campaign, state=tk.DISABLED
+        )
         self.stop_button.pack(side=tk.LEFT, padx=(8, 0))
 
-        self.progress = ttk.Progressbar(top, length=160, mode="determinate")
-        self.progress.pack(side=tk.RIGHT)
+        self.progress = ttk.Progressbar(target_bar, length=170, maximum=100)
+        self.progress.pack(side=tk.RIGHT, padx=(12, 0))
 
-        body = ttk.Panedwindow(self, orient=tk.HORIZONTAL)
-        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
-
-        left = ttk.Frame(body)
-        right = ttk.Frame(body)
-        body.add(left, weight=1)
-        body.add(right, weight=2)
+        content = ttk.Panedwindow(self, orient=tk.HORIZONTAL)
+        content.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
+        left = ttk.Frame(content)
+        right = ttk.Frame(content)
+        content.add(left, weight=3)
+        content.add(right, weight=2)
 
         self.notebook = ttk.Notebook(left)
         self.notebook.pack(fill=tk.BOTH, expand=True)
 
-        self.auth_tab = ttk.Frame(self.notebook, padding=10)
-        self.web_tab = ttk.Frame(self.notebook, padding=10)
+        map_tab = ttk.Frame(self.notebook, padding=6)
+        results_tab = ttk.Frame(self.notebook, padding=6)
+        self.notebook.add(map_tab, text="Cartographie")
+        self.notebook.add(results_tab, text="Résultats")
         self.fuzz_tab = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(self.auth_tab, text="Authentification")
-        self.notebook.add(self.web_tab, text="Vulnerabilites Web")
-        self.notebook.add(self.fuzz_tab, text="Fuzzing & Memoire")
-
-        self._build_auth_tab()
-        self._build_web_tab()
+        self.notebook.add(self.fuzz_tab, text="Fuzzing (simulation)")
         self._build_fuzz_tab()
 
-        results_frame = ttk.LabelFrame(right, text="Résultats", padding=6)
-        results_frame.pack(fill=tk.BOTH, expand=True)
+        map_columns = ("kind", "location", "details")
+        self.map_tree = ttk.Treeview(map_tab, columns=map_columns, show="headings")
+        for column, heading, width in (
+            ("kind", "Type", 115),
+            ("location", "Page / Endpoint", 360),
+            ("details", "Détails découverts", 420),
+        ):
+            self.map_tree.heading(column, text=heading)
+            self.map_tree.column(column, width=width, stretch=True)
+        map_scroll = ttk.Scrollbar(map_tab, orient=tk.VERTICAL, command=self.map_tree.yview)
+        self.map_tree.configure(yscrollcommand=map_scroll.set)
+        self.map_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        map_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-        columns = ("module", "vulnerability", "target", "severity", "detail")
+        result_columns = (
+            "author",
+            "attack_name",
+            "owasp_category",
+            "target",
+            "status",
+            "severity",
+            "payload",
+            "proof",
+            "remediation",
+        )
         self.results_tree = ttk.Treeview(
-            results_frame, columns=columns, show="headings", height=12
+            results_tab, columns=result_columns, show="headings"
         )
-        headings = {
-            "module": "Module",
-            "vulnerability": "Vulnerabilite",
-            "target": "Cible / Endpoint",
-            "severity": "Gravite",
-            "detail": "Preuve (Payload)",
+        result_headings = {
+            "author": "Auteur",
+            "attack_name": "Attaque",
+            "owasp_category": "OWASP",
+            "target": "Cible",
+            "status": "Statut",
+            "severity": "Gravité",
+            "payload": "Payload",
+            "proof": "Preuve",
+            "remediation": "Remédiation",
         }
-        widths = {"module": 120, "vulnerability": 180, "target": 220, "severity": 80, "detail": 260}
-        for column in columns:
-            self.results_tree.heading(column, text=headings[column])
-            self.results_tree.column(column, width=widths[column], stretch=True)
-        self.results_tree.pack(fill=tk.BOTH, expand=True)
+        for column in result_columns:
+            self.results_tree.heading(column, text=result_headings[column])
+            self.results_tree.column(column, width=150, stretch=True)
+        result_x_scroll = ttk.Scrollbar(
+            results_tab, orient=tk.HORIZONTAL, command=self.results_tree.xview
+        )
+        result_y_scroll = ttk.Scrollbar(
+            results_tab, orient=tk.VERTICAL, command=self.results_tree.yview
+        )
+        self.results_tree.configure(
+            xscrollcommand=result_x_scroll.set, yscrollcommand=result_y_scroll.set
+        )
+        self.results_tree.grid(row=0, column=0, sticky="nsew")
+        result_y_scroll.grid(row=0, column=1, sticky="ns")
+        result_x_scroll.grid(row=1, column=0, sticky="ew")
+        results_tab.rowconfigure(0, weight=1)
+        results_tab.columnconfigure(0, weight=1)
 
-        console_frame = ttk.LabelFrame(right, text="Console", padding=6)
-        console_frame.pack(fill=tk.BOTH, expand=False, pady=(8, 0))
-
-        self.console = tk.Text(console_frame, height=10, wrap=tk.WORD, state=tk.DISABLED)
-        scrollbar = ttk.Scrollbar(console_frame, orient=tk.VERTICAL, command=self.console.yview)
-        self.console.configure(yscrollcommand=scrollbar.set)
+        console_frame = ttk.LabelFrame(right, text="Journal", padding=6)
+        console_frame.pack(fill=tk.BOTH, expand=True)
+        self.console = tk.Text(console_frame, wrap=tk.WORD, state=tk.DISABLED)
+        console_scroll = ttk.Scrollbar(
+            console_frame, orient=tk.VERTICAL, command=self.console.yview
+        )
+        self.console.configure(yscrollcommand=console_scroll.set)
         self.console.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        console_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-        footer = ttk.Frame(right)
-        footer.pack(fill=tk.X, pady=(8, 0))
-        ttk.Button(footer, text="Effacer", command=self.clear_results).pack(side=tk.LEFT)
-        ttk.Button(footer, text="Exporter le rapport", command=self.export_results).pack(
-            side=tk.RIGHT
-        )
+        self.report_label = ttk.Label(right, text="Rapport : pas encore généré", wraplength=420)
+        self.report_label.pack(fill=tk.X, pady=(8, 0))
 
-    def _build_auth_tab(self) -> None:
-        ttk.Label(self.auth_tab, text="Endpoint de connexion").pack(anchor=tk.W)
-        self.login_endpoint_var = tk.StringVar(value="/login")
-        ttk.Entry(self.auth_tab, textvariable=self.login_endpoint_var).pack(
-            fill=tk.X, pady=(2, 12)
-        )
-
-        ttk.Label(self.auth_tab, text="Dictionnaire utilisateurs").pack(anchor=tk.W)
-        self.users_file_var = tk.StringVar()
-        user_row = ttk.Frame(self.auth_tab)
-        user_row.pack(fill=tk.X, pady=(2, 8))
-        ttk.Entry(user_row, textvariable=self.users_file_var).pack(
-            side=tk.LEFT, fill=tk.X, expand=True
-        )
-        ttk.Button(
-            user_row, text="...", width=3, command=lambda: self._choose_file(self.users_file_var)
-        ).pack(side=tk.LEFT, padx=(4, 0))
-
-        ttk.Label(self.auth_tab, text="Dictionnaire mots de passe").pack(anchor=tk.W)
-        self.passwords_file_var = tk.StringVar()
-        password_row = ttk.Frame(self.auth_tab)
-        password_row.pack(fill=tk.X, pady=(2, 8))
-        ttk.Entry(password_row, textvariable=self.passwords_file_var).pack(
-            side=tk.LEFT, fill=tk.X, expand=True
-        )
-        ttk.Button(
-            password_row,
-            text="...",
-            width=3,
-            command=lambda: self._choose_file(self.passwords_file_var),
-        ).pack(side=tk.LEFT, padx=(4, 0))
-
-        self.basic_auth_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            self.auth_tab, text="HTTP Basic Auth", variable=self.basic_auth_var
-        ).pack(anchor=tk.W, pady=(8, 0))
-
-    def _build_web_tab(self) -> None:
-        ttk.Label(self.web_tab, text="Endpoint OWASP").pack(anchor=tk.W)
-        self.web_endpoint_var = tk.StringVar(value="/search?q=test")
-        ttk.Entry(self.web_tab, textvariable=self.web_endpoint_var).pack(
-            fill=tk.X, pady=(2, 12)
-        )
-        self.sql_var = tk.BooleanVar(value=True)
-        self.xss_var = tk.BooleanVar(value=True)
-        self.idor_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(self.web_tab, text="Injection SQL", variable=self.sql_var).pack(anchor=tk.W)
-        ttk.Checkbutton(self.web_tab, text="XSS reflechi", variable=self.xss_var).pack(anchor=tk.W)
-        ttk.Checkbutton(self.web_tab, text="IDOR", variable=self.idor_var).pack(anchor=tk.W)
+    def _target(self):
+        return validate_local_target(self.target_var.get())
 
     def _build_fuzz_tab(self) -> None:
         ttk.Label(self.fuzz_tab, text="Simulation locale uniquement\nLa cible saisie est ignorée.").pack(
@@ -170,148 +155,179 @@ class AttackSimulationApp(tk.Tk):
         ttk.Checkbutton(
             self.fuzz_tab, text="Activer les protections du modèle", variable=self.fuzz_secure_var
         ).pack(anchor=tk.W, pady=12)
-
-    def _choose_file(self, variable: tk.StringVar) -> None:
-        filename = filedialog.askopenfilename(
-            title="Selectionner un fichier", filetypes=[("Textes", "*.txt"), ("Tous", "*.*")]
+        self.fuzz_button = ttk.Button(
+            self.fuzz_tab, text="Lancer la simulation", command=self.start_simulation
         )
-        if filename:
-            variable.set(filename)
+        self.fuzz_button.pack(anchor=tk.W)
 
-    def _selected_tab_index(self) -> int:
-        tab_id = self.notebook.select()
-        return self.notebook.index(tab_id)
-
-    def start_selected_attack(self) -> None:
-        if self.worker_thread and self.worker_thread.is_alive():
-            messagebox.showwarning("Execution en cours", "Une attaque est deja en cours.")
+    def start_simulation(self):
+        if self._busy():
             return
-
-        target = self.target_var.get().strip()
-        if not target and self._selected_tab_index() != 2:
-            messagebox.showerror("Cible invalide", "Veuillez saisir une URL ou une adresse IP.")
-            return
-
-        tab_index = self._selected_tab_index()
-        module_label, module_name = self.MODULE_NAMES[tab_index]
         self.stop_event.clear()
+        self._set_busy(True)
         self.progress.configure(value=0)
-        self.run_button.configure(state=tk.DISABLED)
-        self.stop_button.configure(state=tk.NORMAL)
-        self.log(f"[SYSTEM] Demarrage du module {module_label}")
-
-        arguments = self._module_arguments(tab_index, target)
+        self.report_label.configure(text="")
         self.worker_thread = threading.Thread(
-            target=self._run_module_thread,
-            args=(module_name, arguments),
-            name=f"attack-{module_label}",
+            target=self._simulation_worker,
+            args=(self.fuzz_mode_var.get(), self.fuzz_secure_var.get()),
             daemon=True,
         )
         self.worker_thread.start()
 
-    def _module_arguments(self, tab_index: int, target: str) -> dict:
-        if tab_index == 0:
-            return {
-                "target": target,
-                "login_endpoint": self.login_endpoint_var.get().strip() or "/login",
-                "users_file": self.users_file_var.get().strip() or None,
-                "passwords_file": self.passwords_file_var.get().strip() or None,
-                "basic_auth": self.basic_auth_var.get(),
-            }
-        if tab_index == 1:
-            endpoint = self.web_endpoint_var.get().strip() or "/"
-            web_target = self._combine_url(target, endpoint)
-            return {
-                "target": web_target,
-                "base_target": target,
-                "sql": self.sql_var.get(),
-                "xss": self.xss_var.get(),
-                "idor": self.idor_var.get(),
-            }
-        return {
-            "mode": self.fuzz_mode_var.get(),
-            "secure": self.fuzz_secure_var.get(),
-        }
+    def _simulation_worker(self, mode, secure):
+        from modules import fuzzer
 
-    @staticmethod
-    def _combine_url(base: str, endpoint: str) -> str:
-        if not base.startswith(("http://", "https://")):
-            base = "http://" + base
-        if endpoint.startswith("http://") or endpoint.startswith("https://"):
-            return endpoint
-        return base.rstrip("/") + "/" + endpoint.lstrip("/")
-
-    def stop_attack(self) -> None:
-        self.stop_event.set()
-        self.stop_button.configure(state=tk.DISABLED)
-        self.log("[SYSTEM] Demande d'arret envoyee")
-
-    def _run_module_thread(self, module_name: str, arguments: dict) -> None:
         try:
-            module = importlib.import_module(module_name)
-            run_callable = self._find_run_callable(module)
-            if run_callable is None:
-                self.ui_queue.put(
-                    ("log", f"[SYSTEM] Module {module_name} charge, mais aucune fonction run()/scan() trouvee")
-                )
-                self.ui_queue.put(("complete", []))
-                return
-
-            kwargs = dict(arguments)
-            kwargs["stop_event"] = self.stop_event
-            kwargs["log_callback"] = lambda message: self.ui_queue.put(("log", str(message)))
-            kwargs["progress_callback"] = lambda value: self.ui_queue.put(("progress", value))
-
-            signature = inspect.signature(run_callable)
-            accepted = {
-                name: value
-                for name, value in kwargs.items()
-                if name in signature.parameters
-                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())
-            }
-            result = run_callable(**accepted)
-            findings = self._normalize_results(result)
-            self.ui_queue.put(("complete", findings))
-        except ModuleNotFoundError:
-            self.ui_queue.put(
-                ("log", f"[SYSTEM] Module {module_name} non disponible. Le developpeur de ce module doit creer les fonctions prevues.")
+            rows = fuzzer.run(
+                mode=mode, secure=secure, stop_event=self.stop_event,
+                log_callback=lambda msg: self.ui_queue.put(("log", msg)),
+                progress_callback=lambda val: self.ui_queue.put(("progress", val)),
             )
-            self.ui_queue.put(("complete", []))
         except Exception as exc:
-            self.ui_queue.put(("log", f"[ERREUR] {type(exc).__name__}: {exc}"))
-            self.ui_queue.put(("complete", []))
+            self.ui_queue.put(("error", f"Simulation : {exc}"))
+            self.ui_queue.put(("idle", None))
+            return
+        findings = [
+            {
+                "author": row["module"],
+                "attack_name": row["vulnerability"],
+                "owasp_category": "N/A",
+                "target": row["target"],
+                "status": "SIMULATION",
+                "severity": row["severity"],
+                "payload": "",
+                "proof": row["detail"],
+                "remediation": "",
+            }
+            for row in rows
+        ]
+        self._finish_run({"simulation": True, "mode": mode, "secure": secure}, findings)
 
-    @staticmethod
-    def _find_run_callable(module) -> Optional[Callable]:
-        for name in ("run", "run_attack", "scan", "fuzz"):
-            candidate = getattr(module, name, None)
-            if callable(candidate):
-                return candidate
-        return None
+    def start_discovery(self) -> None:
+        if self._busy():
+            return
+        try:
+            target = self._target()
+        except ValueError as exc:
+            messagebox.showerror("Cible refusée", str(exc))
+            return
 
-    @staticmethod
-    def _normalize_results(result) -> list[dict]:
-        if not result:
-            return []
-        if isinstance(result, dict):
-            result = [result]
-        if not isinstance(result, Iterable) or isinstance(result, (str, bytes)):
-            return []
+        self.stop_event.clear()
+        self._set_busy(True)
+        self.progress.configure(value=0)
+        self.discovery = {"pages": [], "forms": [], "url_params": [], "cookies": []}
+        self.discovery_target = None
+        for row in self.map_tree.get_children():
+            self.map_tree.delete(row)
+        self.log(f"Découverte de la cible locale : {target}")
+        self.worker_thread = threading.Thread(
+            target=self._discover_worker, args=(target,), daemon=True, name="web-crawler"
+        )
+        self.worker_thread.start()
 
-        normalized = []
-        for item in result:
-            if not isinstance(item, dict):
-                continue
-            normalized.append(
+    def _discover_worker(self, target: str) -> None:
+        try:
+            discovery = discover_target(target, self.stop_event)
+            self.ui_queue.put(("discovery", (target, discovery)))
+        except Exception as exc:
+            self.ui_queue.put(("error", f"Échec du crawler : {type(exc).__name__}: {exc}"))
+        finally:
+            self.ui_queue.put(("idle", None))
+
+    def start_campaign(self) -> None:
+        if self._busy():
+            return
+        try:
+            target = self._target()
+        except ValueError as exc:
+            messagebox.showerror("Cible refusée", str(exc))
+            return
+
+        if not messagebox.askyesno(
+            "Confirmer la campagne",
+            "La campagne enverra des requêtes de test à cette cible locale. Continuer ?",
+        ):
+            return
+
+        self.stop_event.clear()
+        self._set_busy(True)
+        self.progress.configure(value=0)
+        self.log("Démarrage de la campagne des cinq modules.")
+        known_discovery = self.discovery if self.discovery_target == target else None
+        self.worker_thread = threading.Thread(
+            target=self._campaign_worker,
+            args=(target, known_discovery),
+            daemon=True,
+            name="audit-campaign",
+        )
+        self.worker_thread.start()
+
+    def _campaign_worker(self, target: str, known_discovery) -> None:
+        discovery = known_discovery or {
+            "pages": [],
+            "forms": [],
+            "url_params": [],
+            "cookies": [],
+        }
+        findings = []
+        try:
+            if known_discovery is None:
+                self.ui_queue.put(("log", "Phase 1 : reconnaissance"))
+                discovery = discover_target(target, self.stop_event)
+                self.ui_queue.put(("discovery", (target, discovery)))
+
+            if not self.stop_event.is_set():
+                findings = run_campaign(
+                    target,
+                    discovery,
+                    self.stop_event,
+                    lambda message: self.ui_queue.put(("log", message)),
+                    lambda value: self.ui_queue.put(("progress", value)),
+                )
+        except Exception as exc:
+            self.ui_queue.put(("log", f"Campagne interrompue : {type(exc).__name__}: {exc}"))
+            findings.append(
                 {
-                    "module": str(item.get("module", "Inconnu")),
-                    "vulnerability": str(item.get("vulnerability", "Vulnerabilite")),
-                    "target": str(item.get("target", "")),
-                    "severity": str(item.get("severity", "MEDIUM")).upper(),
-                    "detail": str(item.get("detail", item.get("proof", ""))),
+                    "author": "Application",
+                    "attack_name": "Reconnaissance",
+                    "owasp_category": "N/A",
+                    "target": target,
+                    "status": "FAILED",
+                    "severity": "LOW",
+                    "payload": "",
+                    "proof": f"{type(exc).__name__}: {exc}",
+                    "remediation": "Vérifier la disponibilité et le contrat du crawler.",
                 }
             )
-        return normalized
+
+        self._finish_run(discovery, findings)
+
+    def _finish_run(self, discovery, findings):
+        try:
+            html_path, json_path = write_reports(
+                discovery,
+                findings,
+                log_callback=lambda message: self.ui_queue.put(("log", message)),
+            )
+            self.ui_queue.put(("reports", (html_path, json_path)))
+        except Exception as exc:
+            self.ui_queue.put(("log", f"Échec de génération du rapport : {exc}"))
+        self.ui_queue.put(("complete", findings))
+
+    def stop_campaign(self) -> None:
+        self.stop_event.set()
+        self.stop_button.configure(state=tk.DISABLED)
+        self.log("Arrêt demandé. Les modules doivent vérifier stop_event pour terminer proprement.")
+
+    def _busy(self) -> bool:
+        return bool(self.worker_thread and self.worker_thread.is_alive())
+
+    def _set_busy(self, busy: bool) -> None:
+        state = tk.DISABLED if busy else tk.NORMAL
+        self.discover_button.configure(state=state)
+        self.campaign_button.configure(state=state)
+        self.fuzz_button.configure(state=state)
+        self.stop_button.configure(state=tk.NORMAL if busy else tk.DISABLED)
 
     def _drain_ui_queue(self) -> None:
         try:
@@ -319,123 +335,109 @@ class AttackSimulationApp(tk.Tk):
                 event_type, payload = self.ui_queue.get_nowait()
                 if event_type == "log":
                     self.log(payload)
+                elif event_type == "error":
+                    self.log(payload)
+                    messagebox.showerror("Erreur", payload)
                 elif event_type == "progress":
-                    try:
-                        value = max(0, min(100, float(payload)))
-                        self.progress.configure(value=value)
-                    except (TypeError, ValueError):
-                        pass
+                    self.progress.configure(value=max(0, min(100, float(payload))))
+                elif event_type == "discovery":
+                    self._show_discovery(*payload)
+                elif event_type == "reports":
+                    self.report_label.configure(
+                        text=f"Rapports générés :\nHTML : {payload[0]}\nJSON : {payload[1]}"
+                    )
                 elif event_type == "complete":
-                    self._complete_run(payload)
+                    self._show_results(payload)
+                    if not self.stop_event.is_set():
+                        self.progress.configure(value=100)
+                    self._set_busy(False)
+                    self.log(f"Campagne terminée : {len(payload)} résultat(s).")
+                elif event_type == "idle":
+                    if not self.stop_event.is_set():
+                        self.progress.configure(value=100)
+                    self._set_busy(False)
         except queue.Empty:
             pass
-        self.after(100, self._drain_ui_queue)
+        self.after(75, self._drain_ui_queue)
 
-    def _complete_run(self, findings: list[dict]) -> None:
+    def _show_discovery(self, target: str, discovery: dict) -> None:
+        self.discovery = discovery
+        self.discovery_target = target
+        for row in self.map_tree.get_children():
+            self.map_tree.delete(row)
+
+        for page in discovery.get("pages", []):
+            self._add_map_row("Page", self._as_location(page), "")
+        for form in discovery.get("forms", []):
+            if isinstance(form, dict):
+                fields = form.get("fields", form.get("inputs", []))
+                field_names = ", ".join(
+                    self._field_name(field) for field in fields if self._field_name(field)
+                ) if isinstance(fields, list) else str(fields)
+                action = form.get("action", "")
+                method = form.get("method", "GET")
+                self._add_map_row("Formulaire", str(action), f"{method} · Champs : {field_names}")
+            else:
+                self._add_map_row("Formulaire", str(form), "")
+        for url in discovery.get("url_params", []):
+            self._add_map_row("Paramètres URL", self._as_location(url), "")
+        for cookie in discovery.get("cookies", []):
+            if isinstance(cookie, dict):
+                name = cookie.get("name", "cookie")
+                details = ", ".join(
+                    str(key) for key in ("httponly", "secure", "samesite") if cookie.get(key)
+                )
+                self._add_map_row("Cookie", str(name), details)
+            else:
+                self._add_map_row("Cookie", str(cookie), "")
+
+        self.log(
+            "Cartographie reçue : "
+            f"{len(discovery.get('pages', []))} page(s), "
+            f"{len(discovery.get('forms', []))} formulaire(s), "
+            f"{len(discovery.get('url_params', []))} URL avec paramètres, "
+            f"{len(discovery.get('cookies', []))} cookie(s)."
+        )
+
+    def _add_map_row(self, kind: str, location: str, details: str) -> None:
+        self.map_tree.insert("", tk.END, values=(kind, location, details))
+
+    @staticmethod
+    def _as_location(value) -> str:
+        if isinstance(value, dict):
+            return str(value.get("url", value.get("href", value)))
+        return str(value)
+
+    @staticmethod
+    def _field_name(field) -> str:
+        if isinstance(field, dict):
+            return str(field.get("name", ""))
+        return str(field)
+
+    def _show_results(self, findings: list[dict]) -> None:
+        self.results = findings
+        for row in self.results_tree.get_children():
+            self.results_tree.delete(row)
+        columns = (
+            "author",
+            "attack_name",
+            "owasp_category",
+            "target",
+            "status",
+            "severity",
+            "payload",
+            "proof",
+            "remediation",
+        )
         for finding in findings:
-            self.results.append(finding)
-            values = (
-                finding["module"],
-                finding["vulnerability"],
-                finding["target"],
-                finding["severity"],
-                finding["detail"],
+            self.results_tree.insert(
+                "",
+                tk.END,
+                values=tuple(finding.get(column, "") for column in columns),
             )
-            self.results_tree.insert("", tk.END, values=values)
-        if findings:
-            self.log(f"[RESULT] {len(findings)} résultat(s) ajouté(s)")
-        else:
-            self.log("[RESULT] Aucun résultat retourné par le module")
-        if not self.stop_event.is_set():
-            self.progress.configure(value=100)
-        self.run_button.configure(state=tk.NORMAL)
-        self.stop_button.configure(state=tk.DISABLED)
 
     def log(self, message: str) -> None:
         self.console.configure(state=tk.NORMAL)
-        self.console.insert(tk.END, message + "\n")
+        self.console.insert(tk.END, str(message) + "\n")
         self.console.see(tk.END)
         self.console.configure(state=tk.DISABLED)
-
-    def clear_results(self) -> None:
-        for item in self.results_tree.get_children():
-            self.results_tree.delete(item)
-        self.results.clear()
-        self.console.configure(state=tk.NORMAL)
-        self.console.delete("1.0", tk.END)
-        self.console.configure(state=tk.DISABLED)
-
-    def export_results(self) -> None:
-        if not self.results:
-            messagebox.showinfo("Export", "Aucune faille a exporter.")
-            return
-
-        output = filedialog.asksaveasfilename(
-            title="Exporter les resultats",
-            defaultextension=".json",
-            filetypes=[("JSON", "*.json"), ("HTML", "*.html")],
-        )
-        if not output:
-            return
-
-        try:
-            if output.lower().endswith(".html"):
-                exported = self._export_html(output)
-            else:
-                exported = self._export_json(output)
-            messagebox.showinfo("Export termine", f"Rapport exporte vers:\n{exported}")
-        except Exception as exc:
-            messagebox.showerror("Erreur d'export", str(exc))
-
-    def _export_json(self, output: str) -> str:
-        try:
-            reporter = importlib.import_module("utils.reporter")
-            for function_name in ("export_json", "generate_json_report", "export_report"):
-                function = getattr(reporter, function_name, None)
-                if callable(function):
-                    try:
-                        return str(function(self.results, output))
-                    except TypeError:
-                        continue
-        except ModuleNotFoundError:
-            pass
-
-        with open(output, "w", encoding="utf-8") as report_file:
-            json.dump(self.results, report_file, ensure_ascii=False, indent=2)
-        return output
-
-    def _export_html(self, output: str) -> str:
-        try:
-            reporter = importlib.import_module("utils.reporter")
-            for function_name in ("export_html", "generate_html_report", "generate_report"):
-                function = getattr(reporter, function_name, None)
-                if callable(function):
-                    try:
-                        return str(function(self.results, output))
-                    except TypeError:
-                        continue
-        except ModuleNotFoundError:
-            pass
-
-        rows = "".join(
-            "<tr>"
-            f"<td>{finding['module']}</td>"
-            f"<td>{finding['vulnerability']}</td>"
-            f"<td>{finding['target']}</td>"
-            f"<td>{finding['severity']}</td>"
-            f"<td>{finding['detail']}</td>"
-            "</tr>"
-            for finding in self.results
-        )
-        html = (
-            "<html><head><meta charset=\"utf-8\"><title>Rapport d'audit</title>"
-            "<style>table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;"
-            "padding:6px;text-align:left}</style></head><body>"
-            "<h1>Rapport d'audit - Attack Simulation Tool</h1>"
-            "<table><thead><tr><th>Module</th><th>Vulnerabilite</th><th>Cible</th>"
-            "<th>Gravite</th><th>Preuve</th></tr></thead>"
-            f"<tbody>{rows}</tbody></table></body></html>"
-        )
-        with open(output, "w", encoding="utf-8") as report_file:
-            report_file.write(html)
-        return output
