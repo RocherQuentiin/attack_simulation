@@ -1,1 +1,1 @@
-"""Modules d'attaque du projet (un ou deux par membre de l'equipe)."""
+"""Modules de test de sécurité de l'application."""

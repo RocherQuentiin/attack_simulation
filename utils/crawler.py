@@ -1,7 +1,8 @@
-"""Crawler de reconnaissance : explore la cible et liste pages, formulaires et parametres.
+"""Crawler de reconnaissance : explore la cible et liste pages, formulaires,
+parametres et cookies.
 
 Le parsing peut utiliser requests + BeautifulSoup (phase de reconnaissance autorisee).
-crawl() retourne {base_url, pages, forms, url_params}.
+crawl() retourne {base_url, pages, forms, url_params, cookies}.
 """
 
 from urllib.parse import urljoin, urlparse, parse_qs
@@ -21,7 +22,9 @@ class WebCrawler:
         self.pages = []
         self.forms = []
         self.url_params = []
+        self.cookies = []
         self._seen_params = set()
+        self._seen_cookies = set()
 
     def crawl(self, stop_event=None):
         to_visit = [self.base_url + "/"]
@@ -44,6 +47,7 @@ class WebCrawler:
 
             self.pages.append(url)
             self.log(f"[CRAWLER] Page : {url}")
+            self._read_cookies(resp)
             if "html" not in resp.headers.get("Content-Type", "").lower():
                 continue
 
@@ -74,6 +78,18 @@ class WebCrawler:
             self._seen_params.add(sig)
             self.url_params.append({"url": url, "path": p.path, "params": params})
 
+    def _read_cookies(self, resp):
+        for c in resp.cookies:
+            if c.name in self._seen_cookies:
+                continue
+            self._seen_cookies.add(c.name)
+            self.cookies.append({
+                "name": c.name,
+                "secure": bool(c.secure),
+                "httponly": c.has_nonstandard_attr("HttpOnly"),
+                "samesite": c.get_nonstandard_attr("SameSite"),
+            })
+
     def _read_forms(self, soup, page_url):
         for form in soup.find_all("form"):
             inputs = []
@@ -88,8 +104,8 @@ class WebCrawler:
             })
 
     def result(self):
-        return {"base_url": self.base_url, "pages": self.pages,
-                "forms": self.forms, "url_params": self.url_params}
+        return {"base_url": self.base_url, "pages": self.pages, "forms": self.forms,
+                "url_params": self.url_params, "cookies": self.cookies}
 
 
 if __name__ == "__main__":

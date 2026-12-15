@@ -8,6 +8,7 @@ Chaque finding suit le format d'equipe :
 import html
 import json
 from datetime import datetime
+from pathlib import Path
 
 SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 SEVERITY_COLOR = {"CRITICAL": "#7b241c", "HIGH": "#c0392b", "MEDIUM": "#e67e22", "LOW": "#27ae60"}
@@ -150,6 +151,18 @@ footer {{ padding: 16px 32px; color: #95a5a6; font-size: 12px; }}
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(document)
     return output_path
+
+
+def generate_report(discovery, findings, output_dir="reports"):
+    """Contrat appele par l'interface : ecrit les 2 rapports et retourne (html, json)."""
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    html_path = str(directory / f"audit_{stamp}.html")
+    json_path = str(directory / f"audit_{stamp}.json")
+    export_html(findings, html_path, discovery)
+    export_json(findings, json_path, discovery)
+    return html_path, json_path
 
 
 if __name__ == "__main__":

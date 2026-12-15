@@ -12,12 +12,11 @@ TARGET = "http://127.0.0.1:5000"
 
 carto = WebCrawler(TARGET, log_callback=print).crawl()
 
-findings = m5.run(target=TARGET, crawl=carto, log_callback=print)
+findings = m5.run(target=TARGET, discovery=carto, log_callback=print)
 
-print(f"\n{len(findings)} faille(s) detectee(s) :")
+print(f"\n{len(findings)} resultat(s) :")
 for f in findings:
-    print(f"  [{f['severity']}] {f['attack_name']} -> {f['target']}")
+    print(f"  [{f['status']}/{f['severity']}] {f['attack_name']} -> {f['target']}")
 
-reporter.export_json(findings, "rapport_demo.json", carto)
-reporter.export_html(findings, "rapport_demo.html", carto)
-print("\nRapport ecrit : rapport_demo.html")
+html_path, json_path = reporter.generate_report(carto, findings, "reports")
+print(f"\nRapport ecrit : {html_path}")

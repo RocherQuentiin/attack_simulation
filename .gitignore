@@ -346,6 +346,7 @@ paket-files/
 # Python Tools for Visual Studio (PTVS)
 **/__pycache__/
 *.pyc
+reports/
 
 # Cake - Uncomment if you are using it
 #tools/**
@@ -425,6 +426,7 @@ FodyWeavers.xsd
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
 
-# Rapports generes par l_outil
+# Rapports generes par l'outil
+reports/
 rapport_demo.*
 rapport_audit.*
