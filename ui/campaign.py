@@ -101,6 +101,23 @@ def _normalize_finding(item, author: str, module_label: str, target: str) -> dic
     }
 
 
+def _failed_module_findings(author: str, label: str, target: str, proof: str) -> list[dict]:
+    return [
+        _normalize_finding(
+            {
+                "attack_name": f"{label} — attaque {number}",
+                "status": "FAILED",
+                "severity": "LOW",
+                "proof": proof,
+            },
+            author,
+            label,
+            target,
+        )
+        for number in (1, 2)
+    ]
+
+
 def run_campaign(
     target: str,
     discovery: dict,
@@ -164,37 +181,31 @@ def run_campaign(
         if module_error:
             error = module_error[0]
             log_callback(f"Échec du module {module_path}: {type(error).__name__}: {error}")
-            findings.append(
-                _normalize_finding(
-                    {
-                        "attack_name": label,
-                        "status": "FAILED",
-                        "severity": "LOW",
-                        "proof": f"Module non exécuté correctement: {type(error).__name__}: {error}",
-                    },
+            findings.extend(
+                _failed_module_findings(
                     author,
                     label,
                     target,
+                    f"Module non exécuté correctement: {type(error).__name__}: {error}",
                 )
             )
         else:
             try:
+                if len(module_result) != 2:
+                    raise ValueError(
+                        f"Le contrat exige deux résultats d'attaque; {len(module_result)} reçu(s)."
+                    )
                 findings.extend(
                     _normalize_finding(item, author, label, target) for item in module_result
                 )
             except (TypeError, ValueError) as exc:
                 log_callback(f"Résultats invalides pour {module_path}: {exc}")
-                findings.append(
-                    _normalize_finding(
-                        {
-                            "attack_name": label,
-                            "status": "FAILED",
-                            "severity": "LOW",
-                            "proof": f"Format de résultat invalide: {exc}",
-                        },
+                findings.extend(
+                    _failed_module_findings(
                         author,
                         label,
                         target,
+                        f"Format de résultat invalide: {exc}",
                     )
                 )
 

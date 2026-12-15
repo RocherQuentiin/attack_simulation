@@ -1,46 +1,79 @@
 # Attack Simulation Tool
 
-Application de bureau Python destinée à centraliser les tests de sécurité réalisés par les modules du projet. L'interface est construite avec `tkinter` et `ttk`, inclus avec la plupart des distributions Python.
+Application de bureau Python pour cartographier une application de démonstration locale, lancer la campagne de tests de l'équipe et produire un rapport HTML/JSON.
 
-> Utilisez cet outil uniquement sur des applications et systèmes que vous possédez ou pour lesquels vous avez reçu une autorisation explicite.
+> **Périmètre de sécurité :** l'interface et les modules du membre 1 refusent les cibles autres que `localhost` et les adresses loopback. Utilisez exclusivement une application locale que vous êtes autorisé à tester.
 
-## Fonctionnalités de l'interface
+## Fonctionnalités prévues
 
-- Champ de saisie d'une cible (URL ou adresse IP).
-- Onglets pour l'authentification, les vulnérabilités Web (OWASP) et le fuzzing.
-- Sélecteurs pour les dictionnaires d'utilisateurs et de mots de passe.
-- Lancement d'un module dans un thread séparé, avec bouton d'arrêt et barre de progression.
-- Console de logs et tableau des résultats (`module`, `vulnérabilité`, `cible`, `gravité`, `preuve`).
-- Export des résultats en JSON ou HTML. Si le module `utils.reporter` est disponible, l'interface peut lui déléguer la génération des rapports.
+- **Reconnaissance :** pages, formulaires, paramètres d'URL et cookies affichés avant les tests.
+- **Campagne :** lancement des modules des cinq membres dans des threads séparés, avec arrêt coopératif et progression.
+- **Résultats :** tableau conforme au contrat d'équipe avec statut, gravité, payload, preuve et remédiation.
+- **Rapport final :** génération automatique HTML et JSON à la fin de la campagne, incluant la cartographie et une synthèse par gravité/statut.
+- **Audits du membre 1 :** contrôle des attributs des cookies et vérification HEAD de chemins sensibles. Le contenu des réponses des chemins n'est pas téléchargé.
 
-Les modules d'attaque sont chargés dynamiquement lorsqu'on lance leur onglet :
+La vérification de rotation de session après connexion et du rejeu après déconnexion demande un contexte authentifié ; le crawler ne fournit pas d'identifiants selon son contrat actuel. Ces deux vérifications seront indiquées comme non évaluées plutôt que déclarées protégées.
 
-- `modules.auth_attacker`
-- `modules.owasp_scanner`
-- `modules.fuzzer`
+## Contrats d'intégration
 
-Ils doivent exposer une fonction `run()`, `run_attack()`, `scan()` ou `fuzz()`. Les fonctions peuvent accepter les paramètres propres à leur module, ainsi que `stop_event`, `log_callback` et `progress_callback`. Elles doivent retourner une liste de dictionnaires de résultats, par exemple :
+### Crawler (membre 5)
+
+Le pipeline attend `utils.crawler.WebCrawler(target).crawl()` et un dictionnaire avec ces listes :
 
 ```python
-[
-    {
-        "module": "OWASP-SQLi",
-        "vulnerability": "SQL Injection",
-        "target": "http://127.0.0.1:5000/search",
-        "severity": "HIGH",
-        "detail": "Payload: exemple",
-    }
-]
+{
+    "pages": [],
+    "forms": [],
+    "url_params": [],
+    "cookies": [],
+}
 ```
 
-Les modules d'attaque et le générateur de rapports sont développés séparément par les autres membres de l'équipe. En leur absence, l'interface s'ouvre, mais les scans correspondants ne sont pas exécutés.
+Le crawler peut utiliser `requests` et `beautifulsoup4` pour la reconnaissance. La découverte seule reste limitée à une cible loopback par l'interface.
+
+### Modules d'attaque (membres 1 à 5)
+
+Les modules attendus sont :
+
+- `modules.auth_attacker`
+- `modules.injection_attacker`
+- `modules.access_xxe_attacker`
+- `modules.lowlevel_exception_attacker`
+- `modules.config_session_attacker`
+
+Chaque module doit fournir `run()` (ou `run_attack()`, `scan()` ou `test()`), accepter les paramètres nécessaires parmi `target`, `discovery`, `stop_event`, `log_callback`, `progress_callback`, et retourner une liste de résultats. Un résultat respecte ce format :
+
+```python
+{
+    "author": "Membre 1",
+    "attack_name": "Session Cookie Audit",
+    "owasp_category": "A07:2025 - Authentication Failures",
+    "target": "http://127.0.0.1:5000/",
+    "status": "VULNERABLE",  # VULNERABLE, PROTECTED ou FAILED
+    "severity": "MEDIUM",    # LOW, MEDIUM, HIGH ou CRITICAL
+    "payload": "Inspection des attributs Set-Cookie",
+    "proof": "Attribut HttpOnly absent",
+    "remediation": "Configurer HttpOnly et renouveler l'identifiant de session.",
+}
+```
+
+Un module doit rendre exactement deux résultats (un par attaque), y compris lorsqu'une attaque est protégée ou n'a pas pu être effectuée. Les modules qui échouent, ne sont pas disponibles ou ne respectent pas ce contrat sont signalés `FAILED`, sans être présentés comme des succès.
+
+### Rapport (membre 5)
+
+Si `utils.reporter` expose `generate_report(discovery, findings, output_dir)`, l'interface l'utilise. Cette fonction doit retourner `(html_path, json_path)`. En attendant sa disponibilité, l'interface produit elle-même les deux rapports dans `reports/`.
 
 ## Prérequis
 
 - Python 3.10 ou plus récent recommandé.
 - `tkinter` disponible dans l'installation de Python.
+- `requests` et `beautifulsoup4` pour le crawler de reconnaissance.
 
-Aucune dépendance externe n'est actuellement nécessaire pour lancer l'interface. Sur certaines distributions Linux, `tkinter` doit être installé séparément (par exemple le paquet `python3-tk`).
+Sur certaines distributions Linux, `tkinter` doit être installé séparément (par exemple `python3-tk`). Si le crawler n'est pas encore installé dans l'environnement :
+
+```bash
+python -m pip install requests beautifulsoup4
+```
 
 ## Lancer l'application
 
@@ -51,45 +84,34 @@ Aucune dépendance externe n'est actuellement nécessaire pour lancer l'interfac
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -m pip install requests beautifulsoup4
 python main.py
 ```
 
-Si l'environnement `.venv` existe déjà, activez-le puis lancez `python main.py`.
+Si `.venv` existe déjà, activez-le puis lancez `python main.py`.
 
 ### Linux ou macOS
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install requests beautifulsoup4
 python main.py
 ```
 
-Si l'environnement `.venv` existe déjà, activez-le puis lancez `python main.py`.
-
-Vous pouvez aussi lancer directement l'application avec l'interpréteur Python choisi, sans activer un environnement virtuel :
-
-```bash
-python main.py
-```
-
-Sous Windows, utilisez `py main.py` si la commande `python` n'est pas configurée.
+La fenêtre démarre sur `http://127.0.0.1:5000`. Le crawler et les modules des autres membres doivent être présents pour que la campagne complète puisse s'exécuter.
 
 ## Utilisation
 
-1. Démarrez l'application avec la commande ci-dessus.
-2. Saisissez l'adresse de la cible autorisée.
-3. Sélectionnez l'onglet du module et configurez ses options. Pour l'authentification, les dictionnaires sont facultatifs selon le module utilisé.
-4. Cliquez sur **Lancer**. Le bouton **Stop** demande au module d'interrompre son travail via un `threading.Event`; le module doit vérifier cet événement pour s'arrêter proprement.
-5. Consultez les logs et les résultats affichés, puis cliquez sur **Exporter le rapport** pour sauvegarder les résultats.
+1. Démarrez votre cible de démonstration locale.
+2. Lancez `python main.py`, vérifiez la cible proposée, puis cliquez sur **Découvrir** pour afficher sa cartographie.
+3. Cliquez sur **Lancer la campagne** et confirmez. Les modules sont exécutés dans des threads séparés et doivent vérifier `stop_event` pour s'interrompre proprement.
+4. Consultez les résultats et le chemin des rapports HTML/JSON générés sous `reports/`.
 
-## Structure actuelle
+## Tests
 
-```text
-main.py                 Point d'entrée
-ui/
-  __init__.py
-  app_window.py         Interface graphique et orchestration des modules
-modules/                Modules d'attaque (fournis par les membres de l'équipe)
-utils/                  Utilitaires, dont le reporter (fourni par l'équipe)
-docs/                   Fiches de mission de l'équipe
+Exécuter les tests automatisés avec :
+
+```bash
+python -m unittest discover -s tests -v
 ```
