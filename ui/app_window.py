@@ -149,6 +149,10 @@ class AttackSimulationApp(tk.Tk):
         self.stop_event.clear()
         self._set_busy(True)
         self.progress.configure(value=0)
+        self.discovery = {"pages": [], "forms": [], "url_params": [], "cookies": []}
+        self.discovery_target = None
+        for row in self.map_tree.get_children():
+            self.map_tree.delete(row)
         self.log(f"Découverte de la cible locale : {target}")
         self.worker_thread = threading.Thread(
             target=self._discover_worker, args=(target,), daemon=True, name="web-crawler"
@@ -231,7 +235,11 @@ class AttackSimulationApp(tk.Tk):
             )
 
         try:
-            html_path, json_path = write_reports(discovery, findings)
+            html_path, json_path = write_reports(
+                discovery,
+                findings,
+                log_callback=lambda message: self.ui_queue.put(("log", message)),
+            )
             self.ui_queue.put(("reports", (html_path, json_path)))
         except Exception as exc:
             self.ui_queue.put(("log", f"Échec de génération du rapport : {exc}"))
@@ -274,6 +282,7 @@ class AttackSimulationApp(tk.Tk):
                     self._set_busy(False)
                     self.log(f"Campagne terminée : {len(payload)} résultat(s).")
                 elif event_type == "idle":
+                    self.progress.configure(value=100)
                     self._set_busy(False)
         except queue.Empty:
             pass

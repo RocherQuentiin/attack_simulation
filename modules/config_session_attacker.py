@@ -62,7 +62,7 @@ def _request_headers(url: str, method: str) -> tuple[int, object]:
 
 def _set_cookie_headers(headers) -> list[str]:
     if hasattr(headers, "get_all"):
-        return list(headers.get_all("Set-Cookie", []))
+        return list(headers.get_all("Set-Cookie", []) or [])
     value = headers.get("Set-Cookie")
     return [value] if value else []
 
@@ -183,7 +183,7 @@ def _audit_sensitive_paths(
         url = urljoin(base, path.lstrip("/"))
         try:
             code, headers = _request_headers(url, "HEAD")
-            observations.append(f"{path}: HTTP {code}")
+            observations.append((path, code))
             if code == 200:
                 revealed.append(path)
             if log_callback:
@@ -227,15 +227,28 @@ def _audit_sensitive_paths(
             + (" En-têtes révélateurs: " + "; ".join(exposed_headers) if exposed_headers else ""),
             remediation,
         )
-    if any("HTTP 405" in observation for observation in observations):
+    unsupported = [path for path, code in observations if code == 405]
+    if unsupported:
         return _record(
             attack_name,
             target,
             "FAILED",
             "LOW",
             "Requêtes HEAD sur les chemins sensibles documentés",
-            "Le serveur refuse HEAD pour au moins un chemin; l'absence d'exposition ne peut pas "
-            "être conclue sans effectuer une requête GET.",
+            "Le serveur refuse HEAD pour: "
+            + ", ".join(unsupported)
+            + "; l'absence d'exposition ne peut pas être conclue sans effectuer une requête GET.",
+            remediation,
+        )
+    unexpected = [f"{path}: HTTP {code}" for path, code in observations if code not in (401, 403, 404)]
+    if unexpected:
+        return _record(
+            attack_name,
+            target,
+            "FAILED",
+            "LOW",
+            "Requêtes HEAD sur les chemins sensibles documentés",
+            "Réponses non conclusives: " + "; ".join(unexpected),
             remediation,
         )
 
@@ -246,7 +259,7 @@ def _audit_sensitive_paths(
         "LOW",
         "Requêtes HEAD sur les chemins sensibles documentés",
         "Aucun chemin testé n'a renvoyé HTTP 200. "
-        + "; ".join(observations)
+        + "; ".join(f"{path}: HTTP {code}" for path, code in observations)
         + (" En-têtes révélateurs: " + "; ".join(exposed_headers) if exposed_headers else ""),
         remediation,
     )
